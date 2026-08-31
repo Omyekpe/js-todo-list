@@ -1,5 +1,6 @@
 const STORAGE_KEY = "todos";
 const MAX_ATTACHMENT_BYTES = 3 * 1024 * 1024; // localStorage has a small total quota (~5-10MB); cap per file to leave room.
+const REMINDER_CHECK_INTERVAL_MS = 15 * 1000;
 
 const form = document.getElementById("todo-form");
 const input = document.getElementById("todo-input");
@@ -7,6 +8,8 @@ const list = document.getElementById("todo-list");
 const itemsLeft = document.getElementById("items-left");
 const clearCompletedBtn = document.getElementById("clear-completed");
 const filterButtons = document.querySelectorAll(".filter-btn");
+const enableNotificationsBtn = document.getElementById("enable-notifications");
+const toastContainer = document.getElementById("toast-container");
 
 let todos = loadTodos();
 let currentFilter = "all";
@@ -15,7 +18,7 @@ function loadTodos() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     const parsed = raw ? JSON.parse(raw) : [];
-    return parsed.map((t) => ({ dueDate: null, attachments: [], ...t }));
+    return parsed.map((t) => ({ dueDate: null, dueTime: null, reminded: false, attachments: [], ...t }));
   } catch {
     return [];
   }
@@ -35,7 +38,15 @@ function saveTodos() {
 }
 
 function addTodo(text) {
-  todos.push({ id: crypto.randomUUID(), text, completed: false, dueDate: null, attachments: [] });
+  todos.push({
+    id: crypto.randomUUID(),
+    text,
+    completed: false,
+    dueDate: null,
+    dueTime: null,
+    reminded: false,
+    attachments: [],
+  });
   saveTodos();
   render();
 }
@@ -74,6 +85,16 @@ function setDueDate(id, dateStr) {
   const todo = todos.find((t) => t.id === id);
   if (!todo) return;
   todo.dueDate = dateStr || null;
+  todo.reminded = false;
+  saveTodos();
+  render();
+}
+
+function setDueTime(id, timeStr) {
+  const todo = todos.find((t) => t.id === id);
+  if (!todo) return;
+  todo.dueTime = timeStr || null;
+  todo.reminded = false;
   saveTodos();
   render();
 }
@@ -150,21 +171,89 @@ function today() {
   return d;
 }
 
-function getDueInfo(todo) {
+// Combines dueDate + optional dueTime into one Date. Without a time, treated as start-of-day
+// (all-day) so it can't trigger a timed reminder, only the day-level Overdue/Due today badge.
+function getDueDateTime(todo) {
   if (!todo.dueDate) return null;
+  const time = todo.dueTime || "00:00";
+  return new Date(`${todo.dueDate}T${time}:00`);
+}
 
-  const due = new Date(`${todo.dueDate}T00:00:00`);
-  const diffDays = Math.round((due - today()) / 86400000);
+function getDueInfo(todo) {
+  const due = getDueDateTime(todo);
+  if (!due) return null;
 
-  if (todo.completed) return { label: formatDate(due), className: "due-neutral" };
-  if (diffDays < 0) return { label: "Overdue", className: "due-overdue" };
-  if (diffDays === 0) return { label: "Due today", className: "due-today" };
-  if (diffDays === 1) return { label: "Due tomorrow", className: "due-soon" };
-  return { label: formatDate(due), className: "due-neutral" };
+  const diffDays = Math.round((new Date(due.getFullYear(), due.getMonth(), due.getDate()) - today()) / 86400000);
+  const timeSuffix = todo.dueTime ? `, ${formatTime(due)}` : "";
+
+  if (todo.completed) return { label: `${formatDate(due)}${timeSuffix}`, className: "due-neutral" };
+
+  const isPast = todo.dueTime ? due.getTime() <= Date.now() : diffDays < 0;
+  if (isPast) return { label: `Overdue${timeSuffix}`, className: "due-overdue" };
+  if (diffDays === 0) return { label: `Due today${timeSuffix}`, className: "due-today" };
+  if (diffDays === 1) return { label: `Due tomorrow${timeSuffix}`, className: "due-soon" };
+  return { label: `${formatDate(due)}${timeSuffix}`, className: "due-neutral" };
 }
 
 function formatDate(date) {
   return date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
+function formatTime(date) {
+  return date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+}
+
+function showToast(message) {
+  const toast = document.createElement("div");
+  toast.className = "toast";
+  toast.textContent = message;
+  toastContainer.appendChild(toast);
+  setTimeout(() => toast.remove(), 8000);
+}
+
+function checkReminders() {
+  let changed = false;
+
+  for (const todo of todos) {
+    if (todo.completed || todo.reminded || !todo.dueTime) continue;
+
+    const due = getDueDateTime(todo);
+    if (!due || due.getTime() > Date.now()) continue;
+
+    todo.reminded = true;
+    changed = true;
+
+    showToast(`⏰ "${todo.text}" is due now`);
+
+    if (typeof Notification !== "undefined" && Notification.permission === "granted") {
+      new Notification("Task due", { body: todo.text });
+    }
+  }
+
+  if (changed) {
+    saveTodos();
+    render();
+  }
+}
+
+function updateNotificationButton() {
+  if (typeof Notification === "undefined") {
+    enableNotificationsBtn.textContent = "🔕 Notifications unsupported";
+    enableNotificationsBtn.disabled = true;
+    return;
+  }
+
+  if (Notification.permission === "granted") {
+    enableNotificationsBtn.textContent = "🔔 Reminders enabled";
+    enableNotificationsBtn.classList.add("enabled");
+    enableNotificationsBtn.disabled = true;
+  } else if (Notification.permission === "denied") {
+    enableNotificationsBtn.textContent = "🔕 Notifications blocked";
+    enableNotificationsBtn.disabled = true;
+  } else {
+    enableNotificationsBtn.textContent = "🔔 Enable reminders";
+    enableNotificationsBtn.disabled = false;
+  }
 }
 
 function render() {
@@ -225,13 +314,21 @@ function renderMainRow(todo) {
   dateInput.title = "Due date";
   dateInput.addEventListener("change", () => setDueDate(todo.id, dateInput.value));
 
+  const timeInput = document.createElement("input");
+  timeInput.type = "time";
+  timeInput.className = "due-time-input";
+  timeInput.value = todo.dueTime || "";
+  timeInput.title = "Reminder time";
+  timeInput.disabled = !todo.dueDate;
+  timeInput.addEventListener("change", () => setDueTime(todo.id, timeInput.value));
+
   const deleteBtn = document.createElement("button");
   deleteBtn.className = "delete-btn";
   deleteBtn.textContent = "×";
   deleteBtn.setAttribute("aria-label", "Delete task");
   deleteBtn.addEventListener("click", () => deleteTodo(todo.id));
 
-  row.append(checkbox, text, dateInput, deleteBtn);
+  row.append(checkbox, text, dateInput, timeInput, deleteBtn);
   return row;
 }
 
@@ -319,4 +416,13 @@ filterButtons.forEach((btn) => {
   });
 });
 
+enableNotificationsBtn.addEventListener("click", async () => {
+  if (typeof Notification === "undefined") return;
+  await Notification.requestPermission();
+  updateNotificationButton();
+});
+
+updateNotificationButton();
 render();
+checkReminders();
+setInterval(checkReminders, REMINDER_CHECK_INTERVAL_MS);
