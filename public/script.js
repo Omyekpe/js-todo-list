@@ -244,17 +244,13 @@ function urlBase64ToUint8Array(base64String) {
   return outputArray;
 }
 
-async function enableReminders() {
-  if (!("serviceWorker" in navigator) || !("PushManager" in window)) {
-    alert("Push notifications aren't supported in this browser.");
-    return;
-  }
-
-  const permission = await Notification.requestPermission();
-  if (permission !== "granted") {
-    updateNotificationButton();
-    return;
-  }
+// Idempotent: safe to call on every load. Notification.permission can already be "granted" from
+// an earlier attempt (or an older version of this app) with no push subscription actually behind
+// it — this re-subscribes (or confirms the existing one) and re-registers it with the server so
+// the two never drift apart silently.
+async function ensureSubscribed() {
+  if (typeof Notification === "undefined" || Notification.permission !== "granted") return false;
+  if (!("serviceWorker" in navigator) || !("PushManager" in window)) return false;
 
   try {
     const registration = await navigator.serviceWorker.ready;
@@ -269,8 +265,23 @@ async function enableReminders() {
     }
 
     await api("/api/push/subscribe", { method: "POST", body: subscription.toJSON() });
+    return true;
   } catch (err) {
-    alert("Failed to enable background reminders: " + err.message);
+    console.error("Failed to ensure push subscription", err);
+    return false;
+  }
+}
+
+async function enableReminders() {
+  if (!("serviceWorker" in navigator) || !("PushManager" in window)) {
+    alert("Push notifications aren't supported in this browser.");
+    return;
+  }
+
+  const permission = await Notification.requestPermission();
+  if (permission === "granted") {
+    const ok = await ensureSubscribed();
+    if (!ok) alert("Failed to enable background reminders — check that the server is reachable and try again.");
   }
 
   updateNotificationButton();
@@ -463,5 +474,6 @@ if ("serviceWorker" in navigator) {
 }
 
 updateNotificationButton();
+ensureSubscribed().then(updateNotificationButton);
 refreshFromServer();
 setInterval(refreshFromServer, REFRESH_INTERVAL_MS);
