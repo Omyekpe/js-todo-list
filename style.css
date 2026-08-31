@@ -92,11 +92,14 @@ h1 {
 }
 
 .todo-item {
+  padding: 10px 4px;
+  border-bottom: 1px solid var(--border);
+}
+
+.todo-main {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 10px 4px;
-  border-bottom: 1px solid var(--border);
 }
 
 .todo-item.completed .todo-text {
@@ -110,6 +113,15 @@ h1 {
   outline: none;
 }
 
+.due-date-input {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 4px 6px;
+  font-size: 0.8rem;
+  color: var(--muted);
+  background: transparent;
+}
+
 .todo-item .delete-btn {
   background: transparent;
   color: var(--danger);
@@ -118,6 +130,89 @@ h1 {
   font-size: 1.1rem;
   line-height: 1;
   padding: 4px 8px;
+}
+
+.todo-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+  padding-left: 28px;
+}
+
+.due-badge {
+  font-size: 0.75rem;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--border);
+  color: var(--muted);
+}
+
+.due-badge.due-overdue {
+  background: #fdeceb;
+  color: var(--danger);
+}
+
+.due-badge.due-today {
+  background: #fff4e0;
+  color: #b26a00;
+}
+
+.due-badge.due-soon {
+  background: #eaf0ff;
+  color: var(--accent);
+}
+
+.attachments {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.attachment-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 2px 4px 2px 10px;
+  font-size: 0.75rem;
+}
+
+.attachment-chip a {
+  color: var(--text);
+  text-decoration: none;
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.attachment-chip a:hover {
+  text-decoration: underline;
+}
+
+.remove-attachment-btn {
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 0.9rem;
+  line-height: 1;
+  padding: 2px 6px;
+}
+
+.attach-btn {
+  background: transparent;
+  border: 1px dashed var(--border);
+  color: var(--muted);
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 0.75rem;
+  cursor: pointer;
 }
 
 .footer {
