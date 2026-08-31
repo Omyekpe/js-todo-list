@@ -1,6 +1,5 @@
-const STORAGE_KEY = "todos";
-const MAX_ATTACHMENT_BYTES = 3 * 1024 * 1024; // localStorage has a small total quota (~5-10MB); cap per file to leave room.
-const REMINDER_CHECK_INTERVAL_MS = 15 * 1000;
+const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+const REFRESH_INTERVAL_MS = 20 * 1000;
 
 const form = document.getElementById("todo-form");
 const input = document.getElementById("todo-input");
@@ -11,146 +10,146 @@ const filterButtons = document.querySelectorAll(".filter-btn");
 const enableNotificationsBtn = document.getElementById("enable-notifications");
 const toastContainer = document.getElementById("toast-container");
 
-let todos = loadTodos();
+let todos = [];
 let currentFilter = "all";
 
-function loadTodos() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    const parsed = raw ? JSON.parse(raw) : [];
-    return parsed.map((t) => ({ dueDate: null, dueTime: null, reminded: false, attachments: [], ...t }));
-  } catch {
-    return [];
+async function api(path, options = {}) {
+  const opts = { ...options };
+  if (opts.body && !(opts.body instanceof FormData)) {
+    opts.headers = { "Content-Type": "application/json", ...opts.headers };
+    opts.body = JSON.stringify(opts.body);
   }
-}
 
-// Returns false (instead of throwing) when storage is full, so callers can roll back in-memory
-// changes rather than leaving the UI showing state that never actually got saved.
-function saveTodos() {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(todos));
-    return true;
-  } catch (err) {
-    console.error("Failed to save todos", err);
-    alert("Storage is full — couldn't save that change. Try removing an attachment first.");
-    return false;
+  const res = await fetch(path, opts);
+  if (!res.ok) {
+    const message = await res.text().catch(() => res.statusText);
+    throw new Error(message || `Request failed: ${res.status}`);
   }
+  if (res.status === 204) return null;
+  return res.json();
 }
 
-function addTodo(text) {
-  todos.push({
-    id: crypto.randomUUID(),
-    text,
-    completed: false,
-    dueDate: null,
-    dueTime: null,
-    reminded: false,
-    attachments: [],
-  });
-  saveTodos();
-  render();
+function replaceTodo(updated) {
+  const index = todos.findIndex((t) => t.id === updated.id);
+  if (index === -1) todos.push(updated);
+  else todos[index] = updated;
 }
 
-function toggleTodo(id) {
-  const todo = todos.find((t) => t.id === id);
-  if (todo) {
-    todo.completed = !todo.completed;
-    saveTodos();
+async function addTodo(text) {
+  try {
+    const created = await api("/api/todos", { method: "POST", body: { text } });
+    todos.push(created);
     render();
+  } catch (err) {
+    alert("Failed to add task: " + err.message);
   }
 }
 
-function deleteTodo(id) {
-  todos = todos.filter((t) => t.id !== id);
-  saveTodos();
-  render();
-}
-
-function editTodo(id, newText) {
-  const trimmed = newText.trim();
+async function toggleTodo(id) {
   const todo = todos.find((t) => t.id === id);
   if (!todo) return;
+  try {
+    const updated = await api(`/api/todos/${id}`, { method: "PATCH", body: { completed: !todo.completed } });
+    replaceTodo(updated);
+    render();
+  } catch (err) {
+    alert("Failed to update task: " + err.message);
+  }
+}
 
+async function deleteTodo(id) {
+  try {
+    await api(`/api/todos/${id}`, { method: "DELETE" });
+    todos = todos.filter((t) => t.id !== id);
+    render();
+  } catch (err) {
+    alert("Failed to delete task: " + err.message);
+  }
+}
+
+async function editTodo(id, newText) {
+  const trimmed = newText.trim();
   if (!trimmed) {
     deleteTodo(id);
     return;
   }
-
-  todo.text = trimmed;
-  saveTodos();
-  render();
+  try {
+    const updated = await api(`/api/todos/${id}`, { method: "PATCH", body: { text: trimmed } });
+    replaceTodo(updated);
+    render();
+  } catch (err) {
+    alert("Failed to save task: " + err.message);
+    render();
+  }
 }
 
-function setDueDate(id, dateStr) {
-  const todo = todos.find((t) => t.id === id);
-  if (!todo) return;
-  todo.dueDate = dateStr || null;
-  todo.reminded = false;
-  saveTodos();
-  render();
+async function setDueDate(id, dateStr) {
+  try {
+    const updated = await api(`/api/todos/${id}`, { method: "PATCH", body: { dueDate: dateStr || null } });
+    replaceTodo(updated);
+    render();
+  } catch (err) {
+    alert("Failed to set due date: " + err.message);
+  }
 }
 
-function setDueTime(id, timeStr) {
-  const todo = todos.find((t) => t.id === id);
-  if (!todo) return;
-  todo.dueTime = timeStr || null;
-  todo.reminded = false;
-  saveTodos();
-  render();
+async function setDueTime(id, timeStr) {
+  try {
+    const updated = await api(`/api/todos/${id}`, { method: "PATCH", body: { dueTime: timeStr || null } });
+    replaceTodo(updated);
+    render();
+  } catch (err) {
+    alert("Failed to set reminder time: " + err.message);
+  }
 }
 
-function clearCompleted() {
-  todos = todos.filter((t) => !t.completed);
-  saveTodos();
-  render();
-}
-
-function fileToDataUrl(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result);
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(file);
-  });
+async function clearCompleted() {
+  const completedIds = todos.filter((t) => t.completed).map((t) => t.id);
+  if (completedIds.length === 0) return;
+  try {
+    await Promise.all(completedIds.map((id) => api(`/api/todos/${id}`, { method: "DELETE" })));
+    todos = todos.filter((t) => !t.completed);
+    render();
+  } catch (err) {
+    alert("Failed to clear completed tasks: " + err.message);
+  }
 }
 
 async function addAttachments(id, fileList) {
-  const todo = todos.find((t) => t.id === id);
-  if (!todo) return;
-
   const files = Array.from(fileList);
   const oversized = files.filter((f) => f.size > MAX_ATTACHMENT_BYTES);
   const accepted = files.filter((f) => f.size <= MAX_ATTACHMENT_BYTES);
 
   if (oversized.length > 0) {
-    alert(`Skipped ${oversized.length} file(s) over ${MAX_ATTACHMENT_BYTES / (1024 * 1024)}MB: ${oversized.map((f) => f.name).join(", ")}`);
+    alert(
+      `Skipped ${oversized.length} file(s) over ${MAX_ATTACHMENT_BYTES / (1024 * 1024)}MB: ${oversized
+        .map((f) => f.name)
+        .join(", ")}`
+    );
   }
+  if (accepted.length === 0) return;
 
-  for (const file of accepted) {
-    const dataUrl = await fileToDataUrl(file);
-    todo.attachments.push({
-      id: crypto.randomUUID(),
-      name: file.name,
-      size: file.size,
-      type: file.type,
-      dataUrl,
-    });
-  }
+  const formData = new FormData();
+  for (const file of accepted) formData.append("files", file);
 
-  const saved = saveTodos();
-  if (!saved) {
-    // Roll back: the attachments we just pushed never made it to storage.
-    todo.attachments = todo.attachments.slice(0, todo.attachments.length - accepted.length);
+  try {
+    const updated = await api(`/api/todos/${id}/attachments`, { method: "POST", body: formData });
+    replaceTodo(updated);
+    render();
+  } catch (err) {
+    alert("Failed to upload attachment(s): " + err.message);
   }
-  render();
 }
 
-function removeAttachment(todoId, attachmentId) {
-  const todo = todos.find((t) => t.id === todoId);
-  if (!todo) return;
-  todo.attachments = todo.attachments.filter((a) => a.id !== attachmentId);
-  saveTodos();
-  render();
+async function removeAttachment(todoId, attachmentId) {
+  try {
+    await api(`/api/attachments/${attachmentId}`, { method: "DELETE" });
+    const todo = todos.find((t) => t.id === todoId);
+    if (todo) todo.attachments = todo.attachments.filter((a) => a.id !== attachmentId);
+    render();
+  } catch (err) {
+    alert("Failed to remove attachment: " + err.message);
+  }
 }
 
 function getFilteredTodos() {
@@ -171,8 +170,6 @@ function today() {
   return d;
 }
 
-// Combines dueDate + optional dueTime into one Date. Without a time, treated as start-of-day
-// (all-day) so it can't trigger a timed reminder, only the day-level Overdue/Due today badge.
 function getDueDateTime(todo) {
   if (!todo.dueDate) return null;
   const time = todo.dueTime || "00:00";
@@ -211,29 +208,72 @@ function showToast(message) {
   setTimeout(() => toast.remove(), 8000);
 }
 
-function checkReminders() {
-  let changed = false;
-
-  for (const todo of todos) {
-    if (todo.completed || todo.reminded || !todo.dueTime) continue;
-
-    const due = getDueDateTime(todo);
-    if (!due || due.getTime() > Date.now()) continue;
-
-    todo.reminded = true;
-    changed = true;
-
-    showToast(`⏰ "${todo.text}" is due now`);
-
-    if (typeof Notification !== "undefined" && Notification.permission === "granted") {
-      new Notification("Task due", { body: todo.text });
+// Server owns the "reminded" flag (it fires the push). Diffing against the previous fetch lets us
+// also show an in-page toast, which works even without notification permission granted.
+function toastNewlyReminded(previousTodos, freshTodos) {
+  const previousById = new Map(previousTodos.map((t) => [t.id, t]));
+  for (const todo of freshTodos) {
+    const previous = previousById.get(todo.id);
+    if (todo.reminded && (!previous || !previous.reminded)) {
+      showToast(`⏰ "${todo.text}" is due now`);
     }
   }
+}
 
-  if (changed) {
-    saveTodos();
+async function refreshFromServer() {
+  if (list.contains(document.activeElement)) return; // don't clobber an in-progress edit
+
+  try {
+    const fresh = await api("/api/todos");
+    toastNewlyReminded(todos, fresh);
+    todos = fresh;
     render();
+  } catch (err) {
+    console.error("Failed to refresh todos", err);
   }
+}
+
+function urlBase64ToUint8Array(base64String) {
+  const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+  const rawData = atob(base64);
+  const outputArray = new Uint8Array(rawData.length);
+  for (let i = 0; i < rawData.length; i++) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
+}
+
+async function enableReminders() {
+  if (!("serviceWorker" in navigator) || !("PushManager" in window)) {
+    alert("Push notifications aren't supported in this browser.");
+    return;
+  }
+
+  const permission = await Notification.requestPermission();
+  if (permission !== "granted") {
+    updateNotificationButton();
+    return;
+  }
+
+  try {
+    const registration = await navigator.serviceWorker.ready;
+    const { publicKey } = await api("/api/push/vapid-public-key");
+
+    let subscription = await registration.pushManager.getSubscription();
+    if (!subscription) {
+      subscription = await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(publicKey),
+      });
+    }
+
+    await api("/api/push/subscribe", { method: "POST", body: subscription.toJSON() });
+  } catch (err) {
+    alert("Failed to enable background reminders: " + err.message);
+  }
+
+  updateNotificationButton();
 }
 
 function updateNotificationButton() {
@@ -380,7 +420,7 @@ function renderAttachmentChip(todoId, attachment) {
   chip.className = "attachment-chip";
 
   const link = document.createElement("a");
-  link.href = attachment.dataUrl;
+  link.href = attachment.url;
   link.download = attachment.name;
   link.textContent = attachment.name;
   link.title = `${attachment.name} (${formatBytes(attachment.size)})`;
@@ -416,13 +456,12 @@ filterButtons.forEach((btn) => {
   });
 });
 
-enableNotificationsBtn.addEventListener("click", async () => {
-  if (typeof Notification === "undefined") return;
-  await Notification.requestPermission();
-  updateNotificationButton();
-});
+enableNotificationsBtn.addEventListener("click", enableReminders);
+
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("/sw.js").catch((err) => console.error("Service worker registration failed", err));
+}
 
 updateNotificationButton();
-render();
-checkReminders();
-setInterval(checkReminders, REMINDER_CHECK_INTERVAL_MS);
+refreshFromServer();
+setInterval(refreshFromServer, REFRESH_INTERVAL_MS);

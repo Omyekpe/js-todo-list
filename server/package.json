@@ -1,0 +1,14 @@
+{
+  "name": "js-todo-list-server",
+  "version": "1.0.0",
+  "private": true,
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "multer": "^2.0.0",
+    "web-push": "^3.6.7"
+  }
+}
